@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 from pypdf import PdfWriter, PdfReader
+from editor_union import EditorUnion
 
 # ============================================================
 # DRAG & DROP
@@ -20,7 +21,7 @@ except ImportError:
 # ============================================================
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf as fitz  # PyMuPDF
     from PIL import Image, ImageTk
     PREVIEW_DISPONIBLE = True
 except ImportError:
@@ -69,12 +70,37 @@ def archivos_soltar(event):
     if not archivos:
         return
 
-    existentes = set(lista.get(0, tk.END))
+    agregar_archivos(archivos)
 
+
+def agregar_archivos(archivos):
+    """Agregar sin duplicar ni perder la selección previa de archivos."""
+    existentes = {
+        os.path.normcase(os.path.realpath(ruta))
+        for ruta in lista.get(0, tk.END)
+    }
     for archivo in archivos:
-        if archivo not in existentes:
+        clave = os.path.normcase(os.path.realpath(archivo))
+        if clave not in existentes:
             lista.insert(tk.END, archivo)
-            existentes.add(archivo)
+            existentes.add(clave)
+
+
+def quitar_pdf_cargado():
+    seleccion = lista.curselection()
+    if not seleccion:
+        messagebox.showwarning("Selecciona un PDF", "Selecciona el PDF que quieres quitar.", parent=ventana)
+        return
+    indice = seleccion[0]
+    lista.delete(indice)
+    if lista.size():
+        siguiente = min(indice, lista.size() - 1)
+        lista.selection_set(siguiente)
+        lista.activate(siguiente)
+
+
+def limpiar_pdfs_cargados():
+    lista.delete(0, tk.END)
 
 
 # ============================================================
@@ -93,12 +119,7 @@ def seleccionar_pdfs():
     if not archivos:
         return
 
-    # Se conserva el comportamiento original:
-    # el botón reemplaza el contenido de la lista.
-    lista.delete(0, tk.END)
-
-    for archivo in archivos:
-        lista.insert(tk.END, archivo)
+    agregar_archivos(archivos)
 
 
 # ============================================================
@@ -106,80 +127,14 @@ def seleccionar_pdfs():
 # ============================================================
 
 def guardar_pdf():
-
     archivos = lista.get(0, tk.END)
-
     if not archivos:
         messagebox.showwarning(
-            "Sin archivos",
-            "Primero selecciona los PDFs que quieres unir."
+            "Sin archivos", "Primero selecciona los PDFs que quieres unir.",
+            parent=ventana
         )
         return
-
-    archivo_salida = filedialog.asksaveasfilename(
-        title="Guardar PDF unido",
-        defaultextension=".pdf",
-        filetypes=[
-            ("Archivo PDF", "*.pdf")
-        ],
-        initialfile="PDF_unido.pdf"
-    )
-
-    if not archivo_salida:
-        return
-
-    # Nunca permitir que la unión destruya uno de los originales.
-    if any(
-        os.path.normcase(os.path.realpath(archivo_salida)) ==
-        os.path.normcase(os.path.realpath(archivo))
-        for archivo in archivos
-    ):
-        messagebox.showwarning(
-            "Destino no válido",
-            "No puedes guardar el PDF unido encima de un PDF de origen."
-        )
-        return
-
-    writer = None
-
-    try:
-
-        writer = PdfWriter()
-
-        for archivo in archivos:
-            writer.append(archivo)
-
-        with open(
-            archivo_salida,
-            "wb"
-        ) as salida:
-            writer.write(salida)
-
-        messagebox.showinfo(
-            "Proceso terminado",
-            (
-                "PDF creado correctamente:\n\n"
-                f"{archivo_salida}"
-            )
-        )
-
-    except Exception as e:
-
-        messagebox.showerror(
-            "Error",
-            (
-                "No se pudieron unir los PDFs.\n\n"
-                f"Detalle:\n{e}"
-            )
-        )
-
-    finally:
-
-        if writer is not None:
-            try:
-                writer.close()
-            except Exception:
-                pass
+    EditorUnion(ventana, archivos)
 
 
 # ============================================================
@@ -1736,6 +1691,7 @@ def iniciar_aplicacion():
         width=100,
         height=15,
         selectmode=tk.SINGLE,
+        exportselection=False,
         font=("Arial", 10)
     )
 
@@ -1764,6 +1720,8 @@ def iniciar_aplicacion():
     # ============================================================
     # DRAG & DROP
     # ============================================================
+
+    lista.bind("<Delete>", lambda _evento: quitar_pdf_cargado())
 
     if DRAG_DROP_DISPONIBLE:
 
@@ -1802,7 +1760,7 @@ def iniciar_aplicacion():
 
     tk.Button(
         fila_principal,
-        text="Seleccionar PDFs",
+        text="Agregar PDFs",
         command=seleccionar_pdfs,
         width=20,
         height=2,
@@ -1811,7 +1769,7 @@ def iniciar_aplicacion():
 
     tk.Button(
         fila_principal,
-        text="Unir y guardar",
+        text="Unir y editar PDFs",
         command=guardar_pdf,
         width=20,
         height=2,
@@ -1829,6 +1787,20 @@ def iniciar_aplicacion():
 
     fila_secundaria = tk.Frame(frame_botones)
     fila_secundaria.pack(pady=(6, 0))
+
+    tk.Button(
+        fila_secundaria,
+        text="Quitar seleccionado",
+        command=quitar_pdf_cargado,
+        width=20, height=2, cursor="hand2"
+    ).pack(side=tk.LEFT, padx=5)
+
+    tk.Button(
+        fila_secundaria,
+        text="Quitar todos",
+        command=limpiar_pdfs_cargados,
+        width=15, height=2, cursor="hand2"
+    ).pack(side=tk.LEFT, padx=5)
 
     tk.Button(
         fila_secundaria,
@@ -1856,7 +1828,7 @@ def iniciar_aplicacion():
     tk.Label(
         ventana,
         text=(
-            "Unir: todos los PDFs de la lista  |  Dividir o rotar: PDF seleccionado"
+            "Unir: editar páginas de todos los PDFs  |  Dividir o rotar: PDF seleccionado"
         ),
         font=("Arial", 9)
     ).pack(
